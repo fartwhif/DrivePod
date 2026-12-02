@@ -1,0 +1,122 @@
+# Dependabot for the two npm workspaces.
+#
+# Three measured facts shape this file; all are load-bearing, so read them before
+# relaxing a rule.
+#
+# 1. Angular peers ITSELF at EXACT versions: @angular/compiler-cli@X peers
+#    @angular/compiler@X, @angular/core@X peers @angular/compiler@X,
+#    @angular/router@X peers @angular/core@X, and @angular/cli pins
+#    @angular-devkit/{core,schematics,architect} + @schematics/angular at exact
+#    versions of ITSELF. A bump of PART of that set is an unsatisfiable tree:
+#    `npm ci` ERESOLVEs, and the listen hub's frontend-builder stage then cannot
+#    build the image at all (that is what PR #7 shipped and what made PR #8's
+#    frontend half undeployable). So the framework family AND the devkit move in
+#    one PR or not at all — which is what the `angular` group guarantees.
+#
+# 2. In Angular 21 the whole npm install toolkit arrives THROUGH @angular/cli
+#    (pacote -> tar, node-gyp -> tar, cacache -> glob, @tufjs/models +
+#    ignore-walk -> minimatch) and every flagged one is pinned to a major whose
+#    patched release is the NEXT major. tar 7.x ends at 7.5.24 while the fix is
+#    8.0.0, and tar 8 is a new API — measured: `tar.x({cwd})` returns a Promise
+#    with no `.on`/`.pipe`, and `tar.extract()` no longer returns a stream, so
+#    `stream.pipe(tar.x())` (pacote) and `pipeline(res.body, tar.extract())`
+#    (node-gyp) both break. npm 12.2.3 itself still bundles tar ^7.5.22. Nothing
+#    in either workspace unpacks a tarball at RUNTIME, so this was build-time
+#    exposure only, and the clean fix was Angular 22, which drops that toolkit
+#    subtree: measured on the shipped 22 lock, tar/glob/minimatch/pacote/cacache/
+#    node-gyp are ALL absent from an installed tree, which is how the 19
+#    dev-tree advisories closed. The workspace is ON 22 now, so a security PR that
+#    moves tar or minimatch inside an Angular-21-SHAPED tree (a stale PR, or one
+#    against a branch that predates the migration) still looks green and still
+#    breaks the build: review those, do not merge them blind.
+#
+# 3. Angular MAJORS are migrations, not bumps: 22 needs TypeScript >=6 <6.1 and
+#    node ^22.22.3 || ^24.15.0 || ^26 (angular.dev/reference/versions), turns on
+#    new template diagnostics, and its builder is rolldown-based. They are
+#    ignored below so a major arrives as a decision, not as a merge button.
+#
+# `cooldown` is version-only (security updates ignore it); `ignore` applies to
+# both kinds of update, which is why the Angular-major ignore is a real decision
+# and not a filter.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    # One reviewable PR per cycle instead of one per package.
+    groups:
+      backend-drift:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      backend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    # 7 days of upstream bake before a release reaches the shipped image.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      # Prisma 7/8 rewrite the config loader (its own effect/deepmerge-ts pins),
+      # the client generator and schema handling; take it with the query-engine /
+      # libssl target story re-checked, not as a dependency bump.
+      - dependency-name: prisma
+        update-types: [version-update:semver-major]
+      - dependency-name: "@prisma/client"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      # Everything the exact-peer graph couples: framework + the devkit/schematics
+      # @angular/cli pins at its own version. One PR, or the lock stops resolving.
+      angular:
+        applies-to: version-updates
+        patterns:
+          - "@angular/*"
+          - "@angular-devkit/*"
+          - "@schematics/angular"
+        update-types:
+          - minor
+          - patch
+      # The rest of the dev tree (tailwind/postcss/prettier/typescript) drifts
+      # independently and is reviewed as its own change. typescript is separate
+      # on purpose: 5.x -> 6.x is Angular 22's territory, not a routine bump.
+      frontend-dev:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "@angular/*"
+          - "@angular-devkit/*"
+          - "@schematics/angular"
+        update-types:
+          - minor
+          - patch
+      # All 19 dev-tree advisories (tar/glob/minimatch) as ONE PR to review —
+      # see fact 2 above for why the merge button is not the right answer while
+      # the workspace stays on Angular 21.
+      frontend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      # Angular majors = TypeScript major + Node floor + new template diagnostics
+      # + a different bundler. Planned, not absorbed.
+      - dependency-name: "@angular/*"
+        update-types: [version-update:semver-major]
+      # Must not move out from under an Angular 21 framework family.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
