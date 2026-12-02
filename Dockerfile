@@ -1,5 +1,7 @@
 # Stage 1: Build Angular frontend
-FROM node:20-bookworm-slim AS frontend-builder
+# Angular 22's cli/build declare engines node ^22.22.3 || ^24.15.0 || >=26, so this
+# stage cannot stay on 20; the runtime stage below is unaffected (backend needs 20+).
+FROM node:22-bookworm-slim AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
